@@ -22,6 +22,8 @@ def load_robot_model(robot_name: str) -> mujoco.MjModel:
   robot_paths = {
     "unitree_g1": base_path / "unitree_g1/xmls/g1.xml",
     "unitree_go1": base_path / "unitree_go1/xmls/go1.xml",
+    "hunter130": base_path / "hunter130/xmls/hunter130.xml",
+    "hunter130s": base_path / "hunter130s/xmls/hunter130s.xml",
   }
 
   if robot_name not in robot_paths:
@@ -63,9 +65,8 @@ def test_unitree_g1_conversion():
     print("  - Found textured meshes")
 
 
-def test_unitree_go1_conversion():
-  """Test conversion with Unitree Go1 robot."""
-  model = load_robot_model("unitree_go1")
+def _check_mesh_conversion(robot_name: str) -> None:
+  model = load_robot_model(robot_name)
 
   mesh_geom_count = 0
   primitive_geom_count = 0
@@ -87,8 +88,18 @@ def test_unitree_go1_conversion():
       # Count primitive geometries (box, sphere, capsule, etc.).
       primitive_geom_count += 1
 
-  print(f"✓ Unitree Go1: Successfully converted {mesh_geom_count} mesh geometries")
-  print(f"  - Also has {primitive_geom_count} primitive geometries")
+  assert mesh_geom_count > 0
+  assert primitive_geom_count > 0
+
+
+def test_unitree_go1_conversion():
+  """Test conversion with the Unitree Go1 robot."""
+  _check_mesh_conversion("unitree_go1")
+
+
+def test_hunter130s_conversion():
+  """Test conversion with the Hunter130S robot."""
+  _check_mesh_conversion("hunter130s")
 
 
 def test_texture_extraction():
@@ -537,6 +548,7 @@ if __name__ == "__main__":
   tests = [
     test_unitree_g1_conversion,
     test_unitree_go1_conversion,
+    test_hunter130s_conversion,
     test_texture_extraction,
     test_material_colors,
     test_performance,

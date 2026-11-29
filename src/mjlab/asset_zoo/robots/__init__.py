@@ -1,3 +1,15 @@
+from mjlab.asset_zoo.robots.hunter130.hunter130_constants import (
+  HUNTER130_ACTION_SCALE as HUNTER130_ACTION_SCALE,
+)
+from mjlab.asset_zoo.robots.hunter130.hunter130_constants import (
+  get_hunter130_robot_cfg as get_hunter130_robot_cfg,
+)
+from mjlab.asset_zoo.robots.hunter130s.hunter130s_constants import (
+  HUNTER130S_ACTION_SCALE as HUNTER130S_ACTION_SCALE,
+)
+from mjlab.asset_zoo.robots.hunter130s.hunter130s_constants import (
+  get_hunter130s_robot_cfg as get_hunter130s_robot_cfg,
+)
 from mjlab.asset_zoo.robots.i2rt_yam.yam_constants import (
   YAM_ACTION_SCALE as YAM_ACTION_SCALE,
 )

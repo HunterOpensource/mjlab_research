@@ -8,6 +8,10 @@ Upcoming version (not yet released)
 Added
 ^^^^^
 
+- Added the 29-joint Hunter130S model to the robot asset zoo. Use
+  ``get_hunter130s_robot_cfg()`` and ``HUNTER130S_ACTION_SCALE`` to configure it.
+- Added the Hunter130 model with the original Hunter130 body and Hunter130S arms.
+  Use ``get_hunter130_robot_cfg()`` and ``HUNTER130_ACTION_SCALE``.
 - Added ``play --checkpoint-file latest`` to load the last checkpoint of the newest
   local run. Contribution by @Kaweees.
 - Added ``GridPatternCfg.offset`` to shift the ray grid in frame-local XY.
@@ -31,6 +35,8 @@ Added
 Changed
 ^^^^^^^
 
+- Aligned the default joint positions of Hunter130 and Hunter130S with the
+  Unitree G1 knees-bent stance.
 - Upgraded MuJoCo and MuJoCo Warp to 4.0.1. mjlab now depends on ``mujoco-core``
   instead of ``mujoco``. To upgrade an existing environment, run
   ``uv sync --reinstall-package mujoco-core``: removing ``mujoco`` deletes files that
