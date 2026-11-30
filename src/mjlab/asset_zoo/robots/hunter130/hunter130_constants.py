@@ -45,6 +45,19 @@ _MOTORS = _read_motors(HUNTER130_XML.with_name("motors.json"))
 HUNTER130_ACTION_SCALE = {
   name: motor["action_scale"] for name, motor in _MOTORS.items()
 }
+HUNTER130_25DOF_FIXED_JOINTS = frozenset(
+  f"{side}_wrist_{axis}_joint"
+  for side in ("left", "right")
+  for axis in ("pitch", "yaw")
+)
+_MOTORS_25DOF = {
+  name: motor
+  for name, motor in _MOTORS.items()
+  if name not in HUNTER130_25DOF_FIXED_JOINTS
+}
+HUNTER130_25DOF_ACTION_SCALE = {
+  name: motor["action_scale"] for name, motor in _MOTORS_25DOF.items()
+}
 
 HOME_KEYFRAME = EntityCfg.InitialStateCfg(
   pos=(0, 0, 0.651),  # Match G1's foot clearance with Hunter130's geometry.
@@ -69,14 +82,20 @@ FULL_COLLISION = CollisionCfg(
 )
 
 
-def _get_spec(xml: Path, motors: dict[str, _MotorParameters]) -> mujoco.MjSpec:
+def _get_spec(
+  xml: Path, motors: dict[str, _MotorParameters], fixed_joints: frozenset[str]
+) -> mujoco.MjSpec:
   spec = mujoco.MjSpec.from_file(str(xml.resolve()))
   joints = [joint for joint in spec.joints if joint.type == mujoco.mjtJoint.mjJNT_HINGE]
-  if motors.keys() != {joint.name for joint in joints}:
+  if (motors.keys() | fixed_joints) != {joint.name for joint in joints}:
     raise ValueError(f"Motor joint names do not match the Hunter130 model at {xml}")
   for actuator in list(spec.actuators):
     spec.delete(actuator)
   for joint in joints:
+    if joint.name in fixed_joints:
+      # Keep the wrist body and its geometry rigidly attached at its zero pose.
+      spec.delete(joint)
+      continue
     # The net actuator effort is also capped at the joint in MuJoCo.
     effort = motors[joint.name]["effort"]
     joint.actfrcrange = (-effort, effort)
@@ -84,11 +103,15 @@ def _get_spec(xml: Path, motors: dict[str, _MotorParameters]) -> mujoco.MjSpec:
   return spec
 
 
-def _robot_cfg(xml: Path, motors: dict[str, _MotorParameters]) -> EntityCfg:
+def _robot_cfg(
+  xml: Path,
+  motors: dict[str, _MotorParameters],
+  fixed_joints: frozenset[str] = frozenset(),
+) -> EntityCfg:
   return EntityCfg(
     init_state=deepcopy(HOME_KEYFRAME),
     collisions=(deepcopy(FULL_COLLISION),),
-    spec_fn=partial(_get_spec, xml, motors),
+    spec_fn=partial(_get_spec, xml, motors, fixed_joints),
     articulation=EntityArticulationInfoCfg(
       actuators=tuple(
         BuiltinPositionActuatorCfg(
@@ -109,3 +132,8 @@ def _robot_cfg(xml: Path, motors: dict[str, _MotorParameters]) -> EntityCfg:
 def get_hunter130_robot_cfg() -> EntityCfg:
   """Return a fresh configuration for the bundled Hunter130."""
   return _robot_cfg(HUNTER130_XML, _MOTORS)
+
+
+def get_hunter130_25dof_robot_cfg() -> EntityCfg:
+  """Return a Hunter130 with both wrists' pitch and yaw fixed at zero."""
+  return _robot_cfg(HUNTER130_XML, _MOTORS_25DOF, HUNTER130_25DOF_FIXED_JOINTS)
