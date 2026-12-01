@@ -10,8 +10,8 @@ Added
 
 - Added the 29-joint Hunter130S model to the robot asset zoo. Use
   ``get_hunter130s_robot_cfg()`` and ``HUNTER130S_ACTION_SCALE`` to configure it.
-- Added the Hunter130 model with the original Hunter130 body and Hunter130S arms.
-  Use ``get_hunter130_robot_cfg()`` and ``HUNTER130_ACTION_SCALE``.
+- Added Hunter130 29DoF with the Hunter130 body and Hunter130S forearms.
+  Use ``get_hunter130_29dof_robot_cfg()`` and ``HUNTER130_29DOF_ACTION_SCALE``.
 - Added ``play --checkpoint-file latest`` to load the last checkpoint of the newest
   local run. Contribution by @Kaweees.
 - Added ``GridPatternCfg.offset`` to shift the ray grid in frame-local XY.
@@ -100,6 +100,9 @@ Changed
 Fixed
 ^^^^^
 
+- Hunter130 25DoF uses the factory model and STL meshes from EncosTech.
+  Hunter130 29DoF mounts the Hunter130S forearms at the Hunter130 elbow joints.
+  The model directories are ``hunter130_25dof``, ``hunter130_29dof``, and ``hunter130s``.
 - Older packed motion directories load without ``fps.npy``. Their frame rate is
   reported as ``None`` when that metadata is absent.
 - Loading multiple motion clips concatenates and transfers one array at a time to

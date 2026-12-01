@@ -1,1 +1,1 @@
-"""Hunter130 humanoid: the original body with Hunter130s arms."""
+"""Shared configuration for the Hunter130 25DoF and 29DoF models."""

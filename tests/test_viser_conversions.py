@@ -22,7 +22,7 @@ def load_robot_model(robot_name: str) -> mujoco.MjModel:
   robot_paths = {
     "unitree_g1": base_path / "unitree_g1/xmls/g1.xml",
     "unitree_go1": base_path / "unitree_go1/xmls/go1.xml",
-    "hunter130": base_path / "hunter130/xmls/hunter130.xml",
+    "hunter130": base_path / "hunter130_29dof/xmls/hunter130_29dof.xml",
     "hunter130s": base_path / "hunter130s/xmls/hunter130s.xml",
   }
 
