@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-import glob as globmod
+import glob
 import json
 import math
 import os
@@ -36,82 +36,114 @@ if TYPE_CHECKING:
 
 _DESIRED_FRAME_COLORS = ((1.0, 0.5, 0.5), (0.5, 1.0, 0.5), (0.5, 0.5, 1.0))
 
+# Per-frame arrays of a motion file, which also holds ``joint_names`` and ``fps``.
+MOTION_FIELDS = (
+  "root_pos_w",
+  "root_quat_w",
+  "root_lin_vel_w",
+  "root_ang_vel_w",
+  "joint_pos",
+  "joint_vel",
+)
 
-def _resolve_motion_file(source: str | list[str]) -> list[str]:
-  """Resolve motion source to list of file paths."""
+
+def resolve_motion_file(source: str | list[str]) -> list[str]:
+  """The file paths of a motion source, with ``~`` expanded: a list's paths, an
+  existing path as it is, or the sorted matches of a glob, which must have some."""
   if isinstance(source, list):
-    return source
-  if any(c in source for c in "*?[]"):
-    files = sorted(globmod.glob(source))
+    return [os.path.expanduser(path) for path in source]
+  source = os.path.expanduser(source)
+  if not os.path.exists(source) and any(c in source for c in "*?[]"):
+    files = sorted(glob.glob(source))
     if not files:
       raise ValueError(f"No files matched pattern: {source}")
     return files
   return [source]
 
 
-class MotionLoader:
-  """Loads reference motion as concatenated per-frame tensors on ``device``: the
-  root link's world pose and twist and the joint positions and velocities.
-  ``body_state`` computes the tracked bodies from them with ``fk``. Motion files
-  hold them as ``root_pos_w``, ``root_quat_w`` (wxyz), ``root_lin_vel_w``,
-  ``root_ang_vel_w``, ``joint_pos`` and ``joint_vel``, with ``joint_names``, which
-  must equal ``fk.joint_names``.
+def load_clip(path: str) -> dict[str, np.ndarray]:
+  """The arrays of the motion ``.npz`` file at ``path``."""
+  keys = (*MOTION_FIELDS, "joint_names", "fps")
+  with np.load(path) as data:
+    missing = [key for key in keys if key not in data.files]
+    if missing:
+      raise ValueError(
+        f"{path}: the motion file lacks {missing}; convert the motion with "
+        "mjlab.scripts.csv_to_npz"
+      )
+    return {key: data[key] for key in keys}
 
-  ``motion_file`` is either per-clip ``.npz`` files (one file, a comma list, or a
-  glob, concatenated in sorted order) or a single packed directory written by
-  ``scripts/pack_motions.py`` (one ``<field>.npy`` plus ``motion_ends.npy`` and
-  ``joint_names.json``). The packed directory loads with a few sequential reads
-  instead of opening tens of thousands of clips, so it is the path for large
-  datasets; ``.npz`` clips remain for registry motions, single clips, and tests.
+
+class MotionLoader:
+  """Reference motion as per-frame tensors on ``device``: the root link's world pose
+  and twist and the joint positions and velocities of all clips, concatenated.
+  ``body_state`` computes the tracked bodies from them with ``fk``.
+
+  ``motion_file`` is ``.npz`` files (one file, a list or a glob) or a directory
+  written by ``scripts/pack_motions.py``. ``motion_ends[i]`` is the exclusive end
+  frame of clip ``i`` and ``motion_names[i]`` its name. The clips share ``fps``,
+  have ``fk.joint_names`` as their joints and at least two frames each.
   """
 
   def __init__(
     self, motion_file: str | list[str], fk: ForwardKinematics, device: str = "cpu"
   ) -> None:
-    files = _resolve_motion_file(motion_file)
-
-    packed = len(files) == 1 and os.path.isdir(files[0])
-    if packed:
+    files = resolve_motion_file(motion_file)
+    if len(files) == 1 and os.path.isdir(files[0]):
       root = files[0]
-      clips: list[dict] = []
+      clips = []
+      data = {key: np.load(os.path.join(root, f"{key}.npy")) for key in MOTION_FIELDS}
       motion_ends = np.load(os.path.join(root, "motion_ends.npy"))
+      fps = float(np.load(os.path.join(root, "fps.npy")).item())
       with open(os.path.join(root, "joint_names.json")) as fh:
         clip_joints = [json.load(fh)]
-      names_path = os.path.join(root, "motion_names.json")
-      names = None
-      if os.path.exists(names_path):
-        with open(names_path) as fh:
-          names = json.load(fh)
+      with open(os.path.join(root, "motion_names.json")) as fh:
+        names = json.load(fh)
     else:
-      root = ""
-      clips = [dict(np.load(path)) for path in files]
-      clip_joints = [clip["joint_names"].tolist() for clip in clips]
+      clips = [load_clip(path) for path in files]
       motion_ends = np.cumsum([clip["joint_pos"].shape[0] for clip in clips])
+      fps = float(clips[0]["fps"].item())
+      clip_joints = [clip["joint_names"].tolist() for clip in clips]
       names = [os.path.splitext(os.path.basename(p))[0] for p in files]
+      for path, clip in zip(files, clips, strict=True):
+        clip_fps = float(clip["fps"].item())
+        if clip_fps != fps:
+          raise ValueError(f"{path}: fps {clip_fps} is not the {fps} of {files[0]}")
 
-    for joints in clip_joints:
+    for path, joints in zip(files, clip_joints, strict=True):
       if joints != fk.joint_names:
-        raise ValueError(f"motion joints {joints} are not the robot's {fk.joint_names}")
+        raise ValueError(
+          f"{path}: motion joints {joints} are not the robot's {fk.joint_names}"
+        )
 
-    def field(name: str) -> np.ndarray:
-      if packed:
-        return np.load(os.path.join(root, f"{name}.npy"))
-      return np.concatenate([clip[name] for clip in clips])
+    # A reset frame comes before its clip's last frame, so a clip needs two frames.
+    for name, length in zip(names, np.diff(motion_ends, prepend=0), strict=True):
+      if length < 2:
+        raise ValueError(f"motion clip {name} has {length} frame(s), fewer than 2")
 
-    def to_device(arr: np.ndarray) -> torch.Tensor:
-      return torch.from_numpy(arr).to(device=device, dtype=torch.float32)
-
-    self.root_pos_w = to_device(field("root_pos_w"))
-    self.root_quat_w = to_device(field("root_quat_w"))
-    self.root_lin_vel_w = to_device(field("root_lin_vel_w"))
-    self.root_ang_vel_w = to_device(field("root_ang_vel_w"))
-    self.joint_pos = to_device(field("joint_pos"))
-    self.joint_vel = to_device(field("joint_vel"))
+    # The clips join after the checks, whose errors name the file at fault.
+    if clips:
+      data = {
+        key: np.concatenate([clip[key] for clip in clips]) for key in MOTION_FIELDS
+      }
+    self.joint_pos = torch.tensor(data["joint_pos"], dtype=torch.float32, device=device)
+    self.joint_vel = torch.tensor(data["joint_vel"], dtype=torch.float32, device=device)
+    self.root_pos_w = torch.tensor(
+      data["root_pos_w"], dtype=torch.float32, device=device
+    )
+    self.root_quat_w = torch.tensor(
+      data["root_quat_w"], dtype=torch.float32, device=device
+    )
+    self.root_lin_vel_w = torch.tensor(
+      data["root_lin_vel_w"], dtype=torch.float32, device=device
+    )
+    self.root_ang_vel_w = torch.tensor(
+      data["root_ang_vel_w"], dtype=torch.float32, device=device
+    )
     self.fk = fk
+    self.fps = fps
     self.time_step_total = self.joint_pos.shape[0]
     self.motion_ends = torch.as_tensor(motion_ends, dtype=torch.long, device=device)
-    if names is None:
-      names = [f"clip_{i}" for i in range(len(self.motion_ends))]
     self.motion_names: list[str] = names
 
   def body_state(
@@ -185,8 +217,8 @@ class MotionCommand(CommandTerm):
     self._current_bin_failed = torch.zeros(
       self.bin_count, dtype=torch.float, device=self.device
     )
-    # Per-bin distribution for sampling_mode="external"; the runner pushes this in
-    # via set_sampling_distribution(). Uniform until the first update.
+    # The reset distribution of sampling_mode="external", uniform until
+    # set_sampling_distribution sets it.
     self._external_probs = torch.full(
       (self.bin_count,), 1.0 / self.bin_count, device=self.device
     )
@@ -302,6 +334,11 @@ class MotionCommand(CommandTerm):
   def robot_anchor_ang_vel_w(self) -> torch.Tensor:
     return self.robot.data.body_link_ang_vel_w[:, self.robot_anchor_body_index]
 
+  @property
+  def yaw_offset_quat_w(self) -> torch.Tensor:
+    """Yaw offset from the reference anchor to the robot anchor."""
+    return yaw_quat(quat_mul(self.robot_anchor_quat_w, quat_inv(self.anchor_quat_w)))
+
   def _update_metrics(self):
     self.metrics["error_anchor_pos"] = torch.norm(
       self.anchor_pos_w - self.robot_anchor_pos_w, dim=-1
@@ -337,30 +374,7 @@ class MotionCommand(CommandTerm):
       self.joint_vel - self.robot_joint_vel, dim=-1
     )
 
-  def _sample_bins(self, env_ids: torch.Tensor, probs: torch.Tensor) -> torch.Tensor:
-    """Draw reset frames from a normalized per-bin distribution."""
-    sampled_bins = torch.multinomial(probs, len(env_ids), replacement=True)
-    # Integer, multiply-first bin->frame map. With ~1M bins the old float32
-    # ``ratio * total`` lost precision, and a multinomial overflow to bin_count
-    # could push the frame index out of range. int64 multiply-first is exact,
-    # cannot overflow (b*total < 1e14, well under int64 max), and stays bounded.
-    total = self.motion.time_step_total - 2
-    b = sampled_bins.clamp_(max=self.bin_count - 1)
-    lo = (b * total) // self.bin_count
-    span = (((b + 1) * total) // self.bin_count - lo).clamp_(min=1)
-    jitter = (
-      sample_uniform(0.0, 1.0, (len(env_ids),), device=self.device) * span
-    ).long()
-    entropy = -(probs * (probs + 1e-12).log()).sum()
-    self.metrics["sampling_entropy"][:] = (
-      entropy / math.log(self.bin_count) if self.bin_count > 1 else 1.0
-    )
-    pmax, imax = probs.max(dim=0)
-    self.metrics["sampling_top1_prob"][:] = pmax
-    self.metrics["sampling_top1_bin"][:] = imax.float() / self.bin_count
-    return (lo + jitter).clamp_(max=total)
-
-  def _adaptive_sampling(self, env_ids: torch.Tensor) -> torch.Tensor:
+  def _adaptive_sampling(self, env_ids: torch.Tensor):
     episode_failed = self._env.termination_manager.terminated[env_ids]
     if torch.any(episode_failed):
       current_bin_index = torch.clamp(
@@ -371,8 +385,6 @@ class MotionCommand(CommandTerm):
       fail_bins = current_bin_index[env_ids][episode_failed]
       self._current_bin_failed[:] = torch.bincount(fail_bins, minlength=self.bin_count)
 
-    # Sample. Clip the per-bin failure count at adaptive_clip*mean so no single
-    # bin can dominate the distribution (prevents runaway concentration/forgetting).
     failed = self.bin_failed_count
     if self.cfg.adaptive_clip > 0:
       failed = torch.clamp(failed, max=self.cfg.adaptive_clip * failed.mean())
@@ -389,23 +401,14 @@ class MotionCommand(CommandTerm):
     ).view(-1)
 
     sampling_probabilities = sampling_probabilities / sampling_probabilities.sum()
-
-    return self._sample_bins(env_ids, sampling_probabilities)
-
-  def _uniform_sampling(self, env_ids: torch.Tensor) -> torch.Tensor:
-    self.metrics["sampling_entropy"][:] = 1.0  # Maximum entropy for uniform.
-    self.metrics["sampling_top1_prob"][:] = 1.0 / self.bin_count
-    self.metrics["sampling_top1_bin"][:] = 0.5  # No specific bin preference.
-    return torch.randint(
-      0, self.motion.time_step_total - 1, (len(env_ids),), device=self.device
-    )
+    self._sample_bins(env_ids, sampling_probabilities)
 
   def set_sampling_distribution(self, probs: torch.Tensor) -> None:
-    """Set the per-bin reset distribution used by ``sampling_mode='external'``.
+    """Set the per-bin reset distribution of ``sampling_mode="external"``.
 
-    ``probs`` must have length ``bin_count``; it is moved to device, clamped
-    non-negative and renormalized. Invalid inputs are ignored so the previous
-    (or uniform) distribution stays in effect.
+    ``probs`` has ``bin_count`` entries; it is clamped non-negative and
+    normalized. An input of the wrong length or without positive finite mass
+    leaves the distribution unchanged.
     """
     probs = probs.detach().to(self.device, dtype=torch.float).clamp_min(0.0)
     total = probs.sum()
@@ -413,9 +416,34 @@ class MotionCommand(CommandTerm):
       return
     self._external_probs = probs / total
 
-  def _external_sampling(self, env_ids: torch.Tensor) -> torch.Tensor:
-    """Sample reset frames from the externally-provided distribution."""
-    return self._sample_bins(env_ids, self._external_probs)
+  def _sample_bins(self, env_ids: torch.Tensor, sampling_probabilities: torch.Tensor):
+    """Draw reset frames from a normalized per-bin distribution."""
+    sampled_bins = torch.multinomial(
+      sampling_probabilities, len(env_ids), replacement=True
+    ).clamp_(max=self.bin_count - 1)
+    # Bins map to frames with int64 multiply-first math, which is exact for any
+    # bin count. Frames stay before ``total``, the last frame.
+    total = self.motion.time_step_total - 1
+    lo = (sampled_bins * total) // self.bin_count
+    hi = ((sampled_bins + 1) * total) // self.bin_count
+    jitter = sample_uniform(0.0, 1.0, (len(env_ids),), device=self.device)
+    self.time_steps[env_ids] = lo + (jitter * (hi - lo)).long()
+
+    # Update metrics.
+    H = -(sampling_probabilities * (sampling_probabilities + 1e-12).log()).sum()
+    H_norm = H / math.log(self.bin_count) if self.bin_count > 1 else 1.0
+    pmax, imax = sampling_probabilities.max(dim=0)
+    self.metrics["sampling_entropy"][:] = H_norm
+    self.metrics["sampling_top1_prob"][:] = pmax
+    self.metrics["sampling_top1_bin"][:] = imax.float() / self.bin_count
+
+  def _uniform_sampling(self, env_ids: torch.Tensor):
+    self.time_steps[env_ids] = torch.randint(
+      0, self.motion.time_step_total - 1, (len(env_ids),), device=self.device
+    )
+    self.metrics["sampling_entropy"][:] = 1.0  # Maximum entropy for uniform.
+    self.metrics["sampling_top1_prob"][:] = 1.0 / self.bin_count
+    self.metrics["sampling_top1_bin"][:] = 0.5  # No specific bin preference.
 
   def _write_reference_state_to_sim(
     self,
@@ -438,15 +466,24 @@ class MotionCommand(CommandTerm):
 
   def _resample_command(self, env_ids: torch.Tensor):
     if self.cfg.sampling_mode == "start":
-      frames = torch.zeros_like(env_ids)
+      self.time_steps[env_ids] = 0
+      ends = self.motion.motion_ends
+      if len(ends) > 1:
+        # The first frame of a clip drawn uniformly at random.
+        starts = torch.cat([ends.new_zeros(1), ends[:-1]])
+        clips = torch.randint(len(starts), (len(env_ids),), device=self.device)
+        self.time_steps[env_ids] = starts[clips]
     elif self.cfg.sampling_mode == "uniform":
-      frames = self._uniform_sampling(env_ids)
+      self._uniform_sampling(env_ids)
     elif self.cfg.sampling_mode == "external":
-      frames = self._external_sampling(env_ids)
+      self._sample_bins(env_ids, self._external_probs)
     else:
       assert self.cfg.sampling_mode == "adaptive"
-      frames = self._adaptive_sampling(env_ids)
+      self._adaptive_sampling(env_ids)
 
+    # An env reset advances the command by one frame before the first observation,
+    # so a reset frame is at most the frame before its clip's last frame.
+    frames = self.time_steps[env_ids]
     on_last = torch.isin(frames, self.motion.motion_ends - 1)
     frames = torch.where(on_last, frames - 1, frames)
     self.set_time_steps(env_ids, frames)
@@ -502,7 +539,8 @@ class MotionCommand(CommandTerm):
     self._pending_forward = True
 
   def set_time_steps(self, env_ids: torch.Tensor | slice, frames: torch.Tensor) -> None:
-    """Move ``env_ids`` to ``frames`` and compute their tracked bodies there."""
+    """Move ``env_ids`` to ``frames`` and compute their tracked bodies there. A
+    direct write to ``time_steps`` leaves the bodies at their previous frames."""
     self.time_steps[env_ids] = frames
     (
       self._body_pos_w[env_ids],
@@ -517,29 +555,18 @@ class MotionCommand(CommandTerm):
     Called after ``reset_to_frame`` so that termination checks that
     compare relative body positions see the correct state.
     """
-    anchor_pos_w_repeat = self.anchor_pos_w[:, None, :].repeat(
-      1, len(self.cfg.body_names), 1
-    )
-    anchor_quat_w_repeat = self.anchor_quat_w[:, None, :].repeat(
-      1, len(self.cfg.body_names), 1
-    )
-    robot_anchor_pos_w_repeat = self.robot_anchor_pos_w[:, None, :].repeat(
-      1, len(self.cfg.body_names), 1
-    )
-    robot_anchor_quat_w_repeat = self.robot_anchor_quat_w[:, None, :].repeat(
-      1, len(self.cfg.body_names), 1
+    delta_pos_w = self.robot_anchor_pos_w.clone()
+    delta_pos_w[:, 2] = self.anchor_pos_w[:, 2]
+    yaw = self.yaw_offset_quat_w[:, None].expand(-1, len(self.cfg.body_names), -1)
+    self.body_quat_relative_w = quat_mul(yaw, self.body_quat_w)
+    self.body_pos_relative_w = delta_pos_w[:, None] + quat_apply(
+      yaw, self.body_pos_w - self.anchor_pos_w[:, None]
     )
 
-    delta_pos_w = robot_anchor_pos_w_repeat
-    delta_pos_w[..., 2] = anchor_pos_w_repeat[..., 2]
-    delta_ori_w = yaw_quat(
-      quat_mul(robot_anchor_quat_w_repeat, quat_inv(anchor_quat_w_repeat))
-    )
-
-    self.body_quat_relative_w = quat_mul(delta_ori_w, self.body_quat_w)
-    self.body_pos_relative_w = delta_pos_w + quat_apply(
-      delta_ori_w, self.body_pos_w - anchor_pos_w_repeat
-    )
+  def to_robot_heading(self, vec_w: torch.Tensor) -> torch.Tensor:
+    """Rotate reference body vectors by the yaw offset between the anchors."""
+    yaw = self.yaw_offset_quat_w[:, None].expand(-1, vec_w.shape[1], -1)
+    return quat_apply(yaw, vec_w)
 
   def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
     extras = super().reset(env_ids)
@@ -549,9 +576,12 @@ class MotionCommand(CommandTerm):
     return extras
 
   def _update_command(self, env_ids: torch.Tensor | None = None):
-    ids = slice(None) if env_ids is None else env_ids
+    ids = env_ids
+    if ids is None:
+      ids = torch.arange(self.num_envs, device=self.device)
     self.time_steps[ids] += 1
-    wrap_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
+    # A frame that reaches a clip end has left its clip.
+    wrap_ids = ids[torch.isin(self.time_steps[ids], self.motion.motion_ends)]
     if wrap_ids.numel() > 0:
       self._resample_command(wrap_ids)
     self.set_time_steps(ids, self.time_steps[ids])

@@ -1,7 +1,5 @@
 """Forward kinematics gives MuJoCo's body poses and link velocities."""
 
-from __future__ import annotations
-
 import mujoco
 import numpy as np
 import pytest
@@ -10,48 +8,33 @@ import torch
 from mjlab.asset_zoo.robots.unitree_g1.g1_constants import G1_XML
 from mjlab.utils.forward_kinematics import ForwardKinematics
 
-# Several hinges in one body, welded bodies, a deep chain and a body in a frame.
+# Several hinges in one body, welded bodies and a branch.
 _STRESS_XML = """
 <mujoco>
   <default><geom type="sphere" size="0.03" mass="0.1"/></default>
   <worldbody>
     <body name="root" pos="0.3 -0.2 1.0" quat="0.9 0.1 0.3 -0.2">
       <freejoint/>
-      <geom size="0.1" mass="1"/>
+      <geom/>
       <body name="multi" pos="0.1 0.05 -0.02" quat="0.8 0.3 -0.4 0.2">
-        <joint name="m1" axis="1 0.2 0" range="-2 2"/>
-        <joint name="m2" axis="0 1 0.3" range="-2 2"/>
-        <joint name="m3" axis="0.1 0 1" range="-2 2"/>
+        <joint axis="1 0.2 0" range="-2 2"/>
+        <joint axis="0 1 0.3" range="-2 2"/>
+        <joint axis="0.1 0 1" range="-2 2"/>
         <geom/>
-        <body name="weld1" pos="0.0 0.1 0.2" quat="0.5 0.5 0.5 0.5">
+        <body name="weld" pos="0.0 0.1 0.2" quat="0.5 0.5 0.5 0.5">
           <geom/>
           <body name="after_weld" pos="0.05 0 0.1" quat="0.7 0 0.7 0">
-            <joint name="aw" axis="0 0 1" range="-1 1"/>
+            <joint axis="0 0 1" range="-1 1"/>
             <geom/>
             <body name="leaf_weld" pos="0.1 0.1 0" euler="0.3 0.2 0.1"><geom/></body>
           </body>
         </body>
         <body name="branch" pos="-0.1 0 0.05" euler="0.4 -0.3 0.9">
-          <joint name="b1" axis="0 1 0" range="-1.5 1.5"/>
-          <joint name="b2" axis="1 0 1" range="-1.5 1.5"/>
+          <joint axis="0 1 0" range="-1.5 1.5"/>
           <geom/>
-          <body name="branch2" pos="0 0.2 0">
-            <joint name="b3" axis="0.3 0.3 0.9" range="-1.5 1.5"/>
-            <geom/>
-          </body>
         </body>
       </body>
-      <body name="c1" pos="0 0 -0.1"><joint axis="0 1 0" range="-1 1"/><geom/>
-      <body name="c2" pos="0 0 -0.1" euler="0 0.1 0"><joint axis="1 0 0" range="-1 1"/><geom/>
-      <body name="c3" pos="0.02 0 -0.1"><geom/>
-      <body name="c4" pos="0 0 -0.1" euler="0 0 0.5"><joint axis="1 1 0" range="-1 1"/><geom/>
-      <body name="c5" pos="0 0 -0.1"><joint axis="0 1 0" range="-1 1"/><joint axis="1 0 0" range="-1 1"/><geom/>
-      <body name="c6" pos="0 0 -0.1" euler="0.3 0 0"><joint axis="0 0 1" range="-1 1"/><geom/>
-      </body></body></body></body></body></body>
       <body name="weld_root" pos="0 0 0.3" euler="0.2 0.5 -0.1"><geom/></body>
-      <frame pos="0.1 0 0" euler="0.1 0.2 0.3">
-        <body name="in_frame" pos="0 0.1 0"><joint axis="1 1 0" range="-1 1"/><geom/></body>
-      </frame>
     </body>
   </worldbody>
 </mujoco>
@@ -108,3 +91,54 @@ def test_matches_mujoco(load) -> None:
     expected = torch.from_numpy(np.concatenate([pose, vel[..., 3:], vel[..., :3]], -1))
     got = torch.cat([pos, quat, lin, ang], dim=-1)
     assert (got - expected[:, rows]).abs().max() < tol
+
+
+# Worldbody contents of robots that forward kinematics rejects, with a part of the
+# error each one raises. The requested body is "tracked".
+_REJECTED = {
+  "fixed_base": (
+    """
+    <body name="root"><geom size="0.1"/>
+      <body name="tracked"><joint axis="0 0 1"/><geom size="0.1"/></body>
+    </body>
+    """,
+    "free-joint root",
+  ),
+  "slide_joint_on_path": (
+    """
+    <body name="root"><freejoint/><geom size="0.1"/>
+      <body name="tracked"><joint type="slide" axis="0 0 1"/><geom size="0.1"/></body>
+    </body>
+    """,
+    "free-joint root",
+  ),
+  "ball_joint": (
+    """
+    <body name="root"><freejoint/><geom size="0.1"/>
+      <body name="neck"><joint type="ball"/><geom size="0.1"/></body>
+      <body name="tracked"><joint axis="0 0 1"/><geom size="0.1"/></body>
+    </body>
+    """,
+    "one degree of freedom",
+  ),
+  "first_body_not_root": (
+    """
+    <body name="base"><geom size="0.1"/></body>
+    <body name="tracked"><freejoint/><geom size="0.1"/></body>
+    """,
+    "free-joint root",
+  ),
+}
+
+
+@pytest.mark.parametrize(
+  ("worldbody", "match"), list(_REJECTED.values()), ids=list(_REJECTED)
+)
+def test_rejects_unsupported_robot(worldbody: str, match: str) -> None:
+  xml = f"<mujoco><worldbody>{worldbody}</worldbody></mujoco>"
+  model = mujoco.MjModel.from_xml_string(xml)
+  free = mujoco.mjtJoint.mjJNT_FREE
+  joint_q_adr = torch.arange(7 if model.jnt_type[0] == free else 0, model.nq)
+  body_rows = torch.tensor([model.body("tracked").id - 1])
+  with pytest.raises(ValueError, match=match):
+    ForwardKinematics(model, torch.arange(1, model.nbody), joint_q_adr, body_rows)

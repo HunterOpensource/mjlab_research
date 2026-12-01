@@ -1,81 +1,49 @@
-"""Concatenate per-clip motion ``.npz`` files into a packed directory of ``.npy``.
+"""Pack per-clip motion ``.npz`` files into one directory of ``.npy`` arrays."""
 
-Opening tens of thousands of tiny ``.npz`` clips at startup is dominated by
-per-file overhead and scattered I/O. This tool reads them once and writes one
-``<field>.npy`` per field plus ``motion_ends.npy`` and ``joint_names.json``.
-``MotionLoader`` loads that directory with a handful of sequential reads when
-``--motion-file`` points at it.
-
-Example:
-  uv run python -m mjlab.scripts.pack_motions \
-    --input '~/bones_full/npz/*.npz' --output ~/bones_full/packed
-"""
-
-from __future__ import annotations
-
-import argparse
-import glob
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
+import tyro
 
-FIELDS = (
-  "joint_pos",
-  "joint_vel",
-  "root_pos_w",
-  "root_quat_w",
-  "root_lin_vel_w",
-  "root_ang_vel_w",
-)
+import mjlab
+from mjlab.tasks.tracking.mdp import MOTION_FIELDS, load_clip, resolve_motion_file
 
 
-def main() -> None:
-  parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--input", required=True, help="glob of per-clip .npz files")
-  parser.add_argument("--output", required=True, help="output packed directory")
-  parser.add_argument(
-    "--workers", type=int, default=min(64, os.cpu_count() or 8), help="reader threads"
-  )
-  args = parser.parse_args()
+def main(input: str, output: str, workers: int = min(64, os.cpu_count() or 8)) -> None:
+  """Concatenate motion clips into a packed directory that ``MotionLoader`` loads.
 
-  files = sorted(glob.glob(os.path.expanduser(args.input)))
-  if not files:
-    raise SystemExit(f"No files matched: {args.input}")
-  out = os.path.expanduser(args.output)
-  os.makedirs(out, exist_ok=True)
-  print(f"[pack] {len(files)} clips -> {out} ({args.workers} workers)", flush=True)
+  The directory holds one ``<field>.npy`` per field plus ``motion_ends.npy``,
+  ``fps.npy``, ``joint_names.json`` and ``motion_names.json``.
 
-  def _read(path: str) -> dict[str, np.ndarray]:
-    data = np.load(path)
-    return {field: data[field] for field in (*FIELDS, "joint_names")}
+  Args:
+    input: Glob of per-clip ``.npz`` files that share ``joint_names`` and ``fps``.
+    output: Directory to write.
+    workers: Number of threads reading the input clips.
+  """
+  files = resolve_motion_file(input)
+  with ThreadPoolExecutor(max_workers=workers) as pool:
+    clips = list(pool.map(load_clip, files))
+  joint_names = clips[0]["joint_names"].tolist()
+  if any(clip["joint_names"].tolist() != joint_names for clip in clips):
+    raise ValueError("the clips have different joint_names")
+  fps = float(clips[0]["fps"].item())
+  if any(float(clip["fps"].item()) != fps for clip in clips):
+    raise ValueError("the clips have different fps")
 
-  with ThreadPoolExecutor(max_workers=args.workers) as pool:
-    per_clip = list(pool.map(_read, files))
-  print("[pack] read done; concatenating + saving", flush=True)
-
-  joint_names = per_clip[0]["joint_names"].tolist()
-  if any(clip["joint_names"].tolist() != joint_names for clip in per_clip):
-    raise SystemExit("[pack] the clips have different joint_names")
-  with open(os.path.join(out, "joint_names.json"), "w") as fh:
-    json.dump(joint_names, fh)
-  lengths = np.array([clip["joint_pos"].shape[0] for clip in per_clip], dtype=np.int64)
-  np.save(os.path.join(out, "motion_ends.npy"), np.cumsum(lengths))
-  names = [os.path.splitext(os.path.basename(f))[0] for f in files]
-  with open(os.path.join(out, "motion_names.json"), "w") as fh:
-    json.dump(names, fh)
-  for field in FIELDS:
-    merged = np.concatenate([clip.pop(field) for clip in per_clip], axis=0)
-    np.save(os.path.join(out, f"{field}.npy"), merged)
-    print(
-      f"[pack]   {field}: {tuple(merged.shape)} {merged.dtype} "
-      f"({merged.nbytes / 1e9:.1f} GB)",
-      flush=True,
-    )
-    del merged
-  print(f"[pack] done: {out} ({int(lengths.sum())} frames)", flush=True)
+  out = Path(output).expanduser()
+  out.mkdir(parents=True, exist_ok=True)
+  (out / "joint_names.json").write_text(json.dumps(joint_names))
+  (out / "motion_names.json").write_text(json.dumps([Path(f).stem for f in files]))
+  np.save(out / "fps.npy", np.array([fps]))
+  lengths = [len(clip["joint_pos"]) for clip in clips]
+  np.save(out / "motion_ends.npy", np.cumsum(lengths))
+  for field in MOTION_FIELDS:
+    np.save(out / f"{field}.npy", np.concatenate([clip.pop(field) for clip in clips]))
+  print(f"[INFO] Packed {len(files)} clips ({sum(lengths)} frames) into {out}")
 
 
 if __name__ == "__main__":
-  main()
+  tyro.cli(main, config=mjlab.TYRO_FLAGS)

@@ -25,7 +25,7 @@ class _OnnxMotionModel(nn.Module):
   def __init__(self, actor, motion):
     super().__init__()
     self.policy = actor.as_onnx()
-    frames = torch.arange(motion.time_step_total, device=motion.joint_pos.device)
+    frames = torch.arange(len(motion.joint_pos), device=motion.joint_pos.device)
     body_pos_w, body_quat_w, body_lin_vel_w, body_ang_vel_w = motion.body_state(frames)
     self.register_buffer("joint_pos", motion.joint_pos.to("cpu"))
     self.register_buffer("joint_vel", motion.joint_vel.to("cpu"))
@@ -68,8 +68,12 @@ class MotionTrackingOnPolicyRunner(MjlabOnPolicyRunner):
   def export_policy_to_onnx(
     self, path: str, filename: str = "policy.onnx", verbose: bool = False
   ) -> None:
-    os.makedirs(path, exist_ok=True)
     cmd = cast(MotionCommand, self.env.unwrapped.command_manager.get_term("motion"))
+    if len(cmd.motion.motion_ends) > 1:
+      # The motion is in the file only for a single clip.
+      super().export_policy_to_onnx(path, filename, verbose)
+      return
+    os.makedirs(path, exist_ok=True)
     model = _OnnxMotionModel(self.alg.get_policy(), cmd.motion)
     model.to("cpu")
     model.eval()

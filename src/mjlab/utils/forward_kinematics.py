@@ -11,8 +11,6 @@ last. The pass runs on per-component ``(..., R)`` tensors, which a compiler fuse
 into few kernels.
 """
 
-from __future__ import annotations
-
 import mujoco
 import numpy as np
 import torch
@@ -21,13 +19,13 @@ Vec = tuple[torch.Tensor, ...]
 
 
 class ForwardKinematics:
-  """The steps on the paths from the entity's free-joint root to the bodies at
-  ``body_rows``, as constants, and the batched pass along them.
+  """Forward kinematics of the entity bodies at ``body_rows``, in output order.
 
-  ``body_ids`` are the robot's global body ids in entity order, the first one the
-  free-joint root, ``joint_q_adr`` the qpos addresses in joint column order,
-  ``body_rows`` the entity slots returned, in output order. ``joint_names`` are the
-  names of the joints at ``joint_q_adr`` in column order, without scene prefixes.
+  ``body_ids`` are the entity's global body ids, the first one the free-joint
+  root, and ``joint_q_adr`` the qpos addresses in joint column order. Every joint
+  there has one degree of freedom, and those on the paths to the returned bodies
+  are hinges. ``joint_names`` holds the joints' names in column order, without
+  scene prefixes.
   """
 
   def __init__(
@@ -46,17 +44,16 @@ class ForwardKinematics:
       while body and body not in tree:
         tree.add(body)
         body = int(mj_model.body_parentid[body])
-    order = sorted(tree)  # MuJoCo numbers parents before children
 
     free, hinge = mujoco.mjtJoint.mjJNT_FREE, mujoco.mjtJoint.mjJNT_HINGE
     zero, identity = np.zeros(3), np.array([1.0, 0.0, 0.0, 0.0])
-    # (parent, joint column, qpos0, axis, anchor, offset pos, offset quat); a step
+    # Steps are (joint column, qpos0, axis, anchor, offset pos, offset quat); one
     # without a hinge reads column J, a zero pad after the J joints. Step 0, the
-    # root, is the identity.
+    # identity, pads the paths; a body's path is its steps from the root, root first.
     fixed = (len(col_of), 0.0, zero, zero)
-    steps: list[tuple] = [(0, *fixed, zero, identity)]
-    step_of = {order[0]: 0}
-    for body in order:
+    steps: list[tuple] = [(*fixed, zero, identity)]
+    path_of: dict[int, list[int]] = {int(body_ids[0]): []}
+    for body in sorted(tree):  # MuJoCo numbers parents before children
       parent, first = int(mj_model.body_parentid[body]), int(mj_model.body_jntadr[body])
       joints = range(first, first + int(mj_model.body_jntnum[body]))
       kinds = [mj_model.jnt_type[j] for j in joints]
@@ -73,49 +70,35 @@ class ForwardKinematics:
         (col_of[a], mj_model.qpos0[a], mj_model.jnt_axis[j], mj_model.jnt_pos[j])
         for j, a in zip(joints, adrs, strict=True)
       ]
-      step = step_of[parent]
+      path = path_of[parent]
       offset = mj_model.body_pos[body], mj_model.body_quat[body]
       for joint in hinges or [fixed]:
-        steps.append((step, *joint, *offset))
-        step, offset = len(steps) - 1, (zero, identity)
-      step_of[body] = step
+        steps.append((*joint, *offset))
+        path, offset = [*path, len(steps) - 1], (zero, identity)
+      path_of[body] = path
 
-    # Each returned body's path, root first, front-padded with the root step to
-    # one length.
-    paths = []
-    for body in rows:
-      step, path = step_of[body], []
-      while step:
-        path.append(step)
-        step = steps[step][0]
-      paths.append(path[::-1])
+    # The returned bodies' paths as (depth, R) step indices, front-padded with step 0.
+    paths = [path_of[body] for body in rows]
     depth = max(map(len, paths))
-    paths = [[0] * (depth - len(path)) + path for path in paths]
-    # Per path step, with o its offset quaternion: the hinge anchor and axis in the
-    # parent frame, the anchor in the step frame, o, and o * (0, axis); the step's
-    # quaternion is cos(h) o + sin(h) o * (0, axis) for h = (qpos - qpos0) / 2.
-    consts = np.zeros((depth, len(rows), 17))
-    for r, path in enumerate(paths):
-      for d, step in enumerate(path):
-        _, _, _, axis, anchor, offset_pos, offset_quat = steps[step]
-        parent_anchor, parent_axis, turned = np.zeros(3), np.zeros(3), np.zeros(4)
-        mujoco.mju_rotVecQuat(parent_anchor, anchor, offset_quat)
-        mujoco.mju_rotVecQuat(parent_axis, axis, offset_quat)
-        mujoco.mju_mulQuat(turned, offset_quat, np.concatenate([[0.0], axis]))
-        consts[d, r] = np.concatenate(
-          [offset_pos + parent_anchor, parent_axis, anchor, offset_quat, turned]
-        )
-    self.consts = torch.as_tensor(consts, device=device, dtype=dtype)
-    by_step = [[steps[s] for s in path] for path in zip(*paths, strict=True)]
-    self.col = torch.tensor([[s[1] for s in d] for d in by_step], device=device)
-    self.qpos0 = torch.tensor(
-      [[s[2] for s in d] for d in by_step], device=device, dtype=dtype
-    )
-    names = {
-      int(adr): mj_model.joint(j).name.split("/")[-1]
-      for j, adr in enumerate(mj_model.jnt_qposadr)
-    }
-    self.joint_names = [names[adr] for adr in col_of if adr in names]
+    paths = np.array([[0] * (depth - len(p)) + p for p in paths], dtype=int).T
+    # Per step, with o its offset quaternion: the hinge anchor and axis in the parent
+    # frame, the negated anchor in the step frame, o, o * (0, axis) and qpos0; the
+    # step's quaternion is cos(h) o + sin(h) o * (0, axis) for h = (qpos - qpos0) / 2.
+    consts = []
+    for _, qpos0, axis, anchor, pos, quat in steps:
+      parent_anchor, parent_axis, turned = np.zeros(3), np.zeros(3), np.zeros(4)
+      mujoco.mju_rotVecQuat(parent_anchor, anchor, quat)
+      mujoco.mju_rotVecQuat(parent_axis, axis, quat)
+      mujoco.mju_mulQuat(turned, quat, np.concatenate([[0.0], axis]))
+      consts.append(
+        np.hstack([pos + parent_anchor, parent_axis, -anchor, quat, turned, qpos0])
+      )
+    self.consts = torch.as_tensor(np.array(consts)[paths], device=device, dtype=dtype)
+    self.col = torch.as_tensor(np.array([s[0] for s in steps])[paths], device=device)
+    joint_of = {int(adr): j for j, adr in enumerate(mj_model.jnt_qposadr)}
+    if not col_of.keys() <= joint_of.keys():
+      raise ValueError("joint_q_adr: every joint needs one degree of freedom")
+    self.joint_names = [mj_model.joint(joint_of[a]).name.split("/")[-1] for a in col_of]
 
   def __call__(
     self,
@@ -133,21 +116,19 @@ class ForwardKinematics:
       torch.nn.functional.pad(x, (0, 1)) for x in (joint_pos, joint_vel)
     )
     zero, one = root_pos.new_zeros(()), root_pos.new_ones(())
-    pos: Vec = (zero, zero, zero)
-    quat: Vec = (one, zero, zero, zero)
-    lin: Vec = (zero, zero, zero)
-    ang: Vec = (zero, zero, zero)
-    for col, qpos0, consts in zip(self.col, self.qpos0, self.consts, strict=True):
+    pos = lin = ang = (zero, zero, zero)
+    quat = (one, zero, zero, zero)
+    for col, consts in zip(self.col, self.consts, strict=True):
       c = consts.unbind(-1)
-      half = (joint_pos[..., col] - qpos0) / 2
+      half = (joint_pos[..., col] - c[17]) / 2
       # The hinge anchor and twist in the root frame, from the parent's pose.
       anchor = _add(pos, _rotate(quat, c[:3]))
       twist = tuple(a * joint_vel[..., col] for a in _rotate(quat, c[3:6]))
       turn = tuple(
-        half.cos() * o + half.sin() * t for o, t in zip(c[9:13], c[13:], strict=True)
+        half.cos() * o + half.sin() * t for o, t in zip(c[9:13], c[13:17], strict=True)
       )
       quat = _mul(quat, turn)
-      pos = _sub(anchor, _rotate(quat, c[6:9]))
+      pos = _add(anchor, _rotate(quat, c[6:9]))
       ang = _add(ang, twist)
       lin = _add(lin, _cross(anchor, twist))
 
@@ -166,10 +147,6 @@ class ForwardKinematics:
 
 def _add(a: Vec, b: Vec) -> Vec:
   return tuple(x + y for x, y in zip(a, b, strict=True))
-
-
-def _sub(a: Vec, b: Vec) -> Vec:
-  return tuple(x - y for x, y in zip(a, b, strict=True))
 
 
 def _cross(a: Vec, b: Vec) -> Vec:
