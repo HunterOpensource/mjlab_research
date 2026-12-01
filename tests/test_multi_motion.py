@@ -141,6 +141,24 @@ def test_loader_concatenates_clips(create_motion_file, fk, tmp_path):
     pack_motions.main(str(tmp_path / "*.npz"), str(packed_dir))
 
 
+def test_loader_reads_legacy_packed_directory(create_motion_file, fk, tmp_path):
+  paths = [create_motion_file("a", num_frames=4), create_motion_file("b", num_frames=6)]
+  packed_dir = tmp_path / "packed"
+  pack_motions.main(str(tmp_path / "*.npz"), str(packed_dir))
+  (packed_dir / "fps.npy").unlink()
+
+  clips = MotionLoader(paths, fk)
+  packed = MotionLoader(str(packed_dir), fk)
+  assert packed.fps is None
+  assert packed.motion_names == ["a", "b"]
+  assert torch.equal(packed.motion_ends, clips.motion_ends)
+  for name in MOTION_FIELDS:
+    assert torch.equal(getattr(packed, name), getattr(clips, name))
+
+  (packed_dir / "motion_names.json").unlink()
+  assert MotionLoader(str(packed_dir), fk).motion_names == ["clip_0", "clip_1"]
+
+
 def test_command_bodies_follow_time_steps(create_motion_file, monkeypatch):
   """The command's tracked bodies are the forward kinematics of the motion at
   ``time_steps`` after resets, steps, clip ends and ``set_time_steps``, ``start``

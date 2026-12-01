@@ -75,8 +75,9 @@ Changed
   config ``*_names_expr`` fields now match whole names, so ``"joint1"`` no longer
   matches ``joint10``. Keys in ``joint_pos``, ``joint_vel`` or ``posture_target`` that
   match no joint now raise. Contribution by @saikishor.
-- Tracking body velocity rewards rotate the reference by the anchor yaw offset and
-  are renamed from ``motion_global_body_*`` to ``motion_relative_body_*``.
+- Default tracking body velocity rewards use ``motion_relative_body_*`` to rotate
+  the reference by the anchor yaw offset. The ``motion_global_body_*`` rewards
+  remain available for custom world-frame tracking.
 - Heightfield terrains now lay hfield rows along y and columns along x, as MuJoCo
   expects. Non-square sub-terrains are no longer stretched with flat patches off the
   terrain; square ones are mirrored across x=y for a given seed.
@@ -99,6 +100,12 @@ Changed
 Fixed
 ^^^^^
 
+- Older packed motion directories load without ``fps.npy``. Their frame rate is
+  reported as ``None`` when that metadata is absent.
+- Loading multiple motion clips concatenates and transfers one array at a time to
+  reduce peak host memory use.
+- The CSV motion loader accepts the original calling convention with the default
+  G1 joint order, as well as an explicit list of joint names.
 - YAM RGB and depth cube-lifting tasks now use separate experiment directories,
   ``yam_lift_cube_rgb`` and ``yam_lift_cube_depth``.
 - ``EntityData.gravity_vec_w`` now initializes from normalized model gravity, so

@@ -83,22 +83,30 @@ class MotionLoader:
   written by ``scripts/pack_motions.py``. ``motion_ends[i]`` is the exclusive end
   frame of clip ``i`` and ``motion_names[i]`` its name. The clips share ``fps``,
   have ``fk.joint_names`` as their joints and at least two frames each.
+  Legacy packed directories without frame-rate metadata report ``fps=None``.
   """
 
   def __init__(
     self, motion_file: str | list[str], fk: ForwardKinematics, device: str = "cpu"
   ) -> None:
     files = resolve_motion_file(motion_file)
-    if len(files) == 1 and os.path.isdir(files[0]):
-      root = files[0]
+    if not files:
+      raise ValueError("At least one motion clip is required")
+    root = files[0]
+    packed = len(files) == 1 and os.path.isdir(root)
+    if packed:
       clips = []
-      data = {key: np.load(os.path.join(root, f"{key}.npy")) for key in MOTION_FIELDS}
       motion_ends = np.load(os.path.join(root, "motion_ends.npy"))
-      fps = float(np.load(os.path.join(root, "fps.npy")).item())
+      fps_path = os.path.join(root, "fps.npy")
+      fps = float(np.load(fps_path).item()) if os.path.exists(fps_path) else None
       with open(os.path.join(root, "joint_names.json")) as fh:
         clip_joints = [json.load(fh)]
-      with open(os.path.join(root, "motion_names.json")) as fh:
-        names = json.load(fh)
+      names_path = os.path.join(root, "motion_names.json")
+      if os.path.exists(names_path):
+        with open(names_path) as fh:
+          names = json.load(fh)
+      else:
+        names = [f"clip_{i}" for i in range(len(motion_ends))]
     else:
       clips = [load_clip(path) for path in files]
       motion_ends = np.cumsum([clip["joint_pos"].shape[0] for clip in clips])
@@ -121,25 +129,22 @@ class MotionLoader:
       if length < 2:
         raise ValueError(f"motion clip {name} has {length} frame(s), fewer than 2")
 
-    # The clips join after the checks, whose errors name the file at fault.
-    if clips:
-      data = {
-        key: np.concatenate([clip[key] for clip in clips]) for key in MOTION_FIELDS
-      }
-    self.joint_pos = torch.tensor(data["joint_pos"], dtype=torch.float32, device=device)
-    self.joint_vel = torch.tensor(data["joint_vel"], dtype=torch.float32, device=device)
-    self.root_pos_w = torch.tensor(
-      data["root_pos_w"], dtype=torch.float32, device=device
-    )
-    self.root_quat_w = torch.tensor(
-      data["root_quat_w"], dtype=torch.float32, device=device
-    )
-    self.root_lin_vel_w = torch.tensor(
-      data["root_lin_vel_w"], dtype=torch.float32, device=device
-    )
-    self.root_ang_vel_w = torch.tensor(
-      data["root_ang_vel_w"], dtype=torch.float32, device=device
-    )
+    def read_field(name: str) -> torch.Tensor:
+      if packed:
+        array = np.load(os.path.join(root, f"{name}.npy"))
+      else:
+        # Release the per-clip arrays as each field is joined.
+        array = np.concatenate([clip.pop(name) for clip in clips])
+      return torch.from_numpy(array).to(device=device, dtype=torch.float32)
+
+    (
+      self.root_pos_w,
+      self.root_quat_w,
+      self.root_lin_vel_w,
+      self.root_ang_vel_w,
+      self.joint_pos,
+      self.joint_vel,
+    ) = (read_field(name) for name in MOTION_FIELDS)
     self.fk = fk
     self.fps = fps
     self.time_step_total = self.joint_pos.shape[0]

@@ -1,4 +1,5 @@
 import math
+from typing import Any, TypedDict, overload
 
 import numpy as np
 import torch
@@ -19,31 +20,119 @@ from mjlab.utils.lab_api.math import (
 from mjlab.viewer.offscreen_renderer import OffscreenRenderer
 from mjlab.viewer.viewer_config import ViewerConfig
 
+# G1 joint columns in the default CSV input order.
+JOINT_NAMES = (
+  "left_hip_pitch_joint",
+  "left_hip_roll_joint",
+  "left_hip_yaw_joint",
+  "left_knee_joint",
+  "left_ankle_pitch_joint",
+  "left_ankle_roll_joint",
+  "right_hip_pitch_joint",
+  "right_hip_roll_joint",
+  "right_hip_yaw_joint",
+  "right_knee_joint",
+  "right_ankle_pitch_joint",
+  "right_ankle_roll_joint",
+  "waist_yaw_joint",
+  "waist_roll_joint",
+  "waist_pitch_joint",
+  "left_shoulder_pitch_joint",
+  "left_shoulder_roll_joint",
+  "left_shoulder_yaw_joint",
+  "left_elbow_joint",
+  "left_wrist_roll_joint",
+  "left_wrist_pitch_joint",
+  "left_wrist_yaw_joint",
+  "right_shoulder_pitch_joint",
+  "right_shoulder_roll_joint",
+  "right_shoulder_yaw_joint",
+  "right_elbow_joint",
+  "right_wrist_roll_joint",
+  "right_wrist_pitch_joint",
+  "right_wrist_yaw_joint",
+)
+
+
+class _MotionArrays(TypedDict):
+  fps: np.ndarray
+  joint_names: np.ndarray
+  joint_pos: np.ndarray
+  joint_vel: np.ndarray
+  root_pos_w: np.ndarray
+  root_quat_w: np.ndarray
+  root_lin_vel_w: np.ndarray
+  root_ang_vel_w: np.ndarray
+
 
 class MotionLoader:
+  @overload
+  def __init__(
+    self,
+    motion_file: str,
+    input_fps: float,
+    output_fps: float,
+    line_range: tuple[int, int] | None = None,
+    device: torch.device | str = "cpu",
+    *,
+    joint_names: list[str] | None = None,
+  ) -> None: ...
+
+  @overload
   def __init__(
     self,
     motion_file: str,
     joint_names: list[str],
     input_fps: float,
     output_fps: float,
-    device: torch.device | str,
+    device: torch.device | str = "cpu",
     line_range: tuple[int, int] | None = None,
-  ):
+  ) -> None: ...
+
+  def __init__(self, motion_file: str, *args: Any, **kwargs: Any) -> None:
+    # Both calling conventions remain available. Explicit joint names can also be
+    # passed by keyword with the original argument order.
+    if args and isinstance(args[0], list):
+      self._init_with_joint_names(motion_file, *args, **kwargs)
+    else:
+      self._init_motion(motion_file, *args, **kwargs)
+
+  def _init_with_joint_names(
+    self,
+    motion_file: str,
+    joint_names: list[str],
+    input_fps: float,
+    output_fps: float,
+    device: torch.device | str = "cpu",
+    line_range: tuple[int, int] | None = None,
+  ) -> None:
+    self._init_motion(
+      motion_file, input_fps, output_fps, line_range, device, joint_names=joint_names
+    )
+
+  def _init_motion(
+    self,
+    motion_file: str,
+    input_fps: float,
+    output_fps: float,
+    line_range: tuple[int, int] | None = None,
+    device: torch.device | str = "cpu",
+    *,
+    joint_names: list[str] | None = None,
+  ) -> None:
     self.motion_file = motion_file
-    self.joint_names = joint_names
     self.input_fps = input_fps
     self.output_fps = output_fps
     self.input_dt = 1.0 / self.input_fps
     self.output_dt = 1.0 / self.output_fps
     self.device = device
     self.line_range = line_range
-    self._load_motion()
+    self._load_motion(joint_names)
     self._interpolate_motion()
     self._compute_velocities()
 
-  def _load_motion(self):
-    """Loads the motion from the csv file."""
+  def _load_motion(self, joint_names: list[str] | None) -> None:
+    """Load the root pose and joint positions from the CSV columns."""
     if self.line_range is None:
       motion = torch.from_numpy(np.loadtxt(self.motion_file, delimiter=","))
     else:
@@ -55,19 +144,19 @@ class MotionLoader:
           max_rows=self.line_range[1] - self.line_range[0] + 1,
         )
       )
-    if motion.shape[1] != 7 + len(self.joint_names):
+    num_joints = motion.shape[1] - 7
+    if joint_names is None:
+      joint_names = list(JOINT_NAMES[: max(0, num_joints)])
+    elif num_joints != len(joint_names):
       raise ValueError(
         f"{self.motion_file} has {motion.shape[1]} columns; it needs a base "
-        f"position, a base quaternion and {len(self.joint_names)} joint positions"
+        f"position, a base quaternion and {len(joint_names)} joint positions"
       )
+    self.joint_names = joint_names
     motion = motion.to(torch.float32).to(self.device)
-    # motion[:, 2] -= 0.05
     self.motion_base_poss_input = motion[:, :3]
-    self.motion_base_rots_input = motion[:, 3:7]
-    self.motion_base_rots_input = self.motion_base_rots_input[
-      :, [3, 0, 1, 2]
-    ]  # convert to wxyz
-    self.motion_dof_poss_input = motion[:, 7:]
+    self.motion_base_rots_input = motion[:, 3:7][:, [3, 0, 1, 2]]  # xyzw to wxyz
+    self.motion_dof_poss_input = motion[:, 7 : 7 + len(joint_names)]
 
     self.input_frames = motion.shape[0]
     self.duration = (self.input_frames - 1) * self.input_dt
@@ -159,6 +248,19 @@ class MotionLoader:
     )  # repeat first and last sample
     return omega
 
+  def arrays(self) -> _MotionArrays:
+    """Return the resampled motion arrays and metadata for the tracking NPZ."""
+    return {
+      "fps": np.array([self.output_fps]),
+      "joint_names": np.array(self.joint_names),
+      "joint_pos": self.motion_dof_poss.cpu().numpy(),
+      "joint_vel": self.motion_dof_vels.cpu().numpy(),
+      "root_pos_w": self.motion_base_poss.cpu().numpy(),
+      "root_quat_w": self.motion_base_rots.cpu().numpy(),
+      "root_lin_vel_w": self.motion_base_lin_vels.cpu().numpy(),
+      "root_ang_vel_w": self.motion_base_ang_vels.cpu().numpy(),
+    }
+
 
 def main(
   input_file: str,
@@ -173,7 +275,7 @@ def main(
 
   Args:
     input_file: Path to the input CSV file.
-    output_name: Path to the output npz file.
+    output_name: Name of the motion in the W&B registry.
     input_fps: Frame rate of the CSV file.
     output_fps: Desired output frame rate.
     device: Device to use.
@@ -186,37 +288,7 @@ def main(
 
   motion = MotionLoader(
     motion_file=input_file,
-    joint_names=[
-      "left_hip_pitch_joint",
-      "left_hip_roll_joint",
-      "left_hip_yaw_joint",
-      "left_knee_joint",
-      "left_ankle_pitch_joint",
-      "left_ankle_roll_joint",
-      "right_hip_pitch_joint",
-      "right_hip_roll_joint",
-      "right_hip_yaw_joint",
-      "right_knee_joint",
-      "right_ankle_pitch_joint",
-      "right_ankle_roll_joint",
-      "waist_yaw_joint",
-      "waist_roll_joint",
-      "waist_pitch_joint",
-      "left_shoulder_pitch_joint",
-      "left_shoulder_roll_joint",
-      "left_shoulder_yaw_joint",
-      "left_elbow_joint",
-      "left_wrist_roll_joint",
-      "left_wrist_pitch_joint",
-      "left_wrist_yaw_joint",
-      "right_shoulder_pitch_joint",
-      "right_shoulder_roll_joint",
-      "right_shoulder_yaw_joint",
-      "right_elbow_joint",
-      "right_wrist_roll_joint",
-      "right_wrist_pitch_joint",
-      "right_wrist_yaw_joint",
-    ],
+    joint_names=list(JOINT_NAMES),
     input_fps=input_fps,
     output_fps=output_fps,
     line_range=line_range,
@@ -224,17 +296,7 @@ def main(
   )
 
   print("Saving to /tmp/motion.npz...")
-  np.savez(
-    "/tmp/motion.npz",
-    fps=[output_fps],
-    joint_names=motion.joint_names,
-    joint_pos=motion.motion_dof_poss.cpu().numpy(),
-    joint_vel=motion.motion_dof_vels.cpu().numpy(),
-    root_pos_w=motion.motion_base_poss.cpu().numpy(),
-    root_quat_w=motion.motion_base_rots.cpu().numpy(),
-    root_lin_vel_w=motion.motion_base_lin_vels.cpu().numpy(),
-    root_ang_vel_w=motion.motion_base_ang_vels.cpu().numpy(),
-  )
+  np.savez("/tmp/motion.npz", **motion.arrays())
 
   print("Uploading to Weights & Biases...")
   import wandb
