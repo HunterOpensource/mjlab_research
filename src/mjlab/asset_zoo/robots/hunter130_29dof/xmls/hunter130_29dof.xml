@@ -1,4 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <mujoco model="hunter130_29dof">
   <!-- Hunter130 29DoF with Hunter130S forearms mounted at the Hunter130 elbow axes. See ../README.md for sources and license. -->
   <compiler angle="radian" meshdir="assets" autolimits="true" inertiafromgeom="false" />

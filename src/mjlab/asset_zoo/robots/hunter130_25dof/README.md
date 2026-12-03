@@ -1,7 +1,9 @@
 # Hunter130 25DoF
 
-EncosTech's Hunter130 25DoF URDF and STL files are distributed under CERN-OHL-S-2.0.
-The complete upstream source is at [revision e97e7db4](https://github.com/EncosTech/hunter130_hardware/tree/e97e7db4c9fcedb6fa9871b72896e7d866e643c2/URDF).
+The original URDF and STL meshes come from EncosTech at [revision e97e7db4](https://github.com/EncosTech/hunter130_hardware/tree/e97e7db4c9fcedb6fa9871b72896e7d866e643c2/URDF).
+
+## Modifications by milkyway2049 on 2026-12-01
+
 The STL files match the upstream files. The URDF uses the repository's model
 name and the upstream parameters. For the pelvis, torso, hip yaw and waist yaw,
 the MJCF loads binary MuJoCo meshes because those
@@ -12,3 +14,8 @@ The MJCF uses the URDF's links, inertias, joint frames, limits and visual meshes
 It adds a floating base, foot and IMU sites, sensors, and self-collision
 exclusions. Training uses primitive collision shapes for the pelvis, legs and
 waist, and mesh collision shapes for the arms and feet.
+
+## Licensing
+
+The model files in this directory are distributed under [BSD-3-Clause](LICENSE)
+with permission from the asset rights holders.

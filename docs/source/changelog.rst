@@ -42,6 +42,8 @@ Added
 Changed
 ^^^^^^^
 
+- Distributed the Hunter130 25DoF, Hunter130 29DoF, and Hunter130S model assets
+  under BSD-3-Clause.
 - Aligned the default joint positions of Hunter130 and Hunter130S with the
   Unitree G1 knees-bent stance.
 - **Breaking:** tracking motion files store the root link's world pose and twist,

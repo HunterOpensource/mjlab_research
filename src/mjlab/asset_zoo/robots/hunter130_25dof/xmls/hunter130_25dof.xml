@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <mujoco model="hunter130_25dof">
-  <!-- Derived from the EncosTech Hunter130 25DoF URDF. Licensed under CERN-OHL-S-2.0. See ../README.md. -->
+  <!-- Derived from the EncosTech Hunter130 25DoF URDF. See ../README.md for the source. -->
   <compiler angle="radian" meshdir="meshes" autolimits="true" inertiafromgeom="false" />
   <default>
     <default class="visual">
