@@ -168,7 +168,7 @@ class SpatialSoftmaxCNNModel(CNNModel):
         group_cfg.pop("spatial_softmax", None)
         temperature = group_cfg.pop("spatial_softmax_temperature", 1.0)
         _cnns[obs_group] = SpatialSoftmaxCNN(
-          input_dim=self.obs_dims_2d[idx],  # ty: ignore[invalid-argument-type]
+          input_dim=self.obs_dims_2d[idx],
           input_channels=self.obs_channels_2d[idx],
           temperature=temperature,
           **group_cfg,
