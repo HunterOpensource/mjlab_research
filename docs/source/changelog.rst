@@ -110,6 +110,8 @@ Fixed
   reported as ``None`` when that metadata is absent.
 - Loading multiple motion clips concatenates and transfers one array at a time to
   reduce peak host memory use.
+- The CSV motion loader accepts the original calling convention with the default
+  G1 joint order, as well as an explicit list of joint names.
 - YAM RGB and depth cube-lifting tasks now use separate experiment directories,
   ``yam_lift_cube_rgb`` and ``yam_lift_cube_depth``.
 - ``EntityData.gravity_vec_w`` now initializes from normalized model gravity, so

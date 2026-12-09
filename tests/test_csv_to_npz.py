@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from mjlab.scripts.csv_to_npz import MotionLoader
+from mjlab.scripts.csv_to_npz import JOINT_NAMES, MotionLoader
 
 
 @pytest.mark.parametrize(
@@ -48,3 +48,19 @@ def test_motion_loader_rejects_wrong_column_count(tmp_path: Path) -> None:
   np.savetxt(csv_path, np.zeros((4, 9)), delimiter=",")
   with pytest.raises(ValueError, match="9 columns"):
     MotionLoader(str(csv_path), ["joint"], input_fps=30, output_fps=50, device="cpu")
+
+
+def test_motion_loader_preserves_legacy_call_and_arrays(tmp_path: Path) -> None:
+  rows = np.zeros((5, 8))
+  rows[:, 6] = 1.0
+  rows[:, 7] = np.arange(len(rows))
+  path = str(tmp_path / "motion.csv")
+  np.savetxt(path, rows, delimiter=",")
+
+  original = MotionLoader(path, 50, 50, (2, 5), "cpu")
+  explicit = MotionLoader(path, [JOINT_NAMES[0]], 50, 50, "cpu", (2, 5))
+  original_arrays, explicit_arrays = original.arrays(), explicit.arrays()
+  assert original_arrays.keys() == explicit_arrays.keys()
+  for a, b in zip(original_arrays.values(), explicit_arrays.values(), strict=True):
+    np.testing.assert_array_equal(a, b)
+  np.testing.assert_array_equal(original_arrays["joint_pos"][:, 0], [1, 2, 3, 4])
