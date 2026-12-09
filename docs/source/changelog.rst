@@ -48,6 +48,8 @@ Changed
   mesh filename suffix to ``_link.STL``.
 - Aligned the default joint positions of Hunter130 and Hunter130S with the
   Unitree G1 knees-bent stance.
+- Adaptive tracking resets cap each bin's failure count at 100 times the mean
+  by default. Set ``adaptive_clip`` to zero to disable the cap.
 - **Breaking:** tracking motion files store the root link's world pose and twist,
   the joint states, ``joint_names`` and ``fps``, and ``MotionCommand`` computes the
   tracked bodies from them with forward kinematics. Existing NPZ files do not load;
@@ -113,6 +115,8 @@ Fixed
   reduce peak host memory use.
 - The CSV motion loader accepts the original calling convention with the default
   G1 joint order, as well as an explicit list of joint names.
+- Tracking resets and ghost poses use the reference root state even when the
+  first tracked body is not the root.
 - YAM RGB and depth cube-lifting tasks now use separate experiment directories,
   ``yam_lift_cube_rgb`` and ``yam_lift_cube_depth``.
 - ``EntityData.gravity_vec_w`` now initializes from normalized model gravity, so
