@@ -28,6 +28,8 @@ from mujoco import mjtGeom
 from mjlab.asset_zoo.robots import (
   get_g1_robot_cfg,
   get_go1_robot_cfg,
+  get_hunter130_robot_cfg,
+  get_hunter130s_robot_cfg,
   get_yam_robot_cfg,
 )
 from mjlab.terrains.config import ALL_TERRAINS_CFG
@@ -42,6 +44,8 @@ ROBOT_CFG_GETTERS = {
   "Unitree Go1": get_go1_robot_cfg,
   "Unitree G1": get_g1_robot_cfg,
   "Yam": get_yam_robot_cfg,
+  "Hunter130": get_hunter130_robot_cfg,
+  "Hunter130S": get_hunter130s_robot_cfg,
 }
 
 # Parameter range hints for sliders.

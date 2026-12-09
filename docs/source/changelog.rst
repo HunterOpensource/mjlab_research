@@ -8,6 +8,10 @@ Upcoming version (not yet released)
 Added
 ^^^^^
 
+- Added the 29-joint Hunter130S model to the robot asset zoo. Use
+  ``get_hunter130s_robot_cfg()`` and ``HUNTER130S_ACTION_SCALE`` to configure it.
+- Added Hunter130 29DoF with the Hunter130 body and Hunter130S forearms.
+  Use ``get_hunter130_29dof_robot_cfg()`` and ``HUNTER130_29DOF_ACTION_SCALE``.
 - Added ``play --checkpoint-file latest`` to load the last checkpoint of the newest
   local run. Contribution by @Kaweees.
 - Added ``GridPatternCfg.offset`` to shift the ray grid in frame-local XY.
@@ -38,6 +42,12 @@ Added
 Changed
 ^^^^^^^
 
+- Distributed the Hunter130 25DoF, Hunter130 29DoF, and Hunter130S model assets
+  under BSD-3-Clause.
+- Standardized Hunter130 URDF and MJCF formatting and renamed the Hunter130S
+  mesh filename suffix to ``_link.STL``.
+- Aligned the default joint positions of Hunter130 and Hunter130S with the
+  Unitree G1 knees-bent stance.
 - **Breaking:** tracking motion files store the root link's world pose and twist,
   the joint states, ``joint_names`` and ``fps``, and ``MotionCommand`` computes the
   tracked bodies from them with forward kinematics. Existing NPZ files do not load;
@@ -93,6 +103,9 @@ Changed
 Fixed
 ^^^^^
 
+- Hunter130 25DoF uses the factory model and STL meshes from EncosTech.
+  Hunter130 29DoF mounts the Hunter130S forearms at the Hunter130 elbow joints.
+  The model directories are ``hunter130_25dof``, ``hunter130_29dof``, and ``hunter130s``.
 - YAM RGB and depth cube-lifting tasks now use separate experiment directories,
   ``yam_lift_cube_rgb`` and ``yam_lift_cube_depth``.
 - ``EntityData.gravity_vec_w`` now initializes from normalized model gravity, so
