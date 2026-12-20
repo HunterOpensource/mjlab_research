@@ -42,6 +42,13 @@ Added
 Changed
 ^^^^^^^
 
+- Replaced the seven collision capsules on each Hunter130S foot with a single
+  mesh in both MJCF and URDF. The MJCF geoms are now named
+  ``left_foot_collision`` and ``right_foot_collision``.
+- Set the Hunter130 25DoF and 29DoF foot geoms to ``condim="3"`` and
+  ``priority="1"`` so loading the XML directly matches the robot configuration.
+- Aligned Hunter URDF collision shapes and joint order with the AMP models.
+  Hunter130S now uses the MJCF link names and effort limits in its URDF.
 - Distributed the Hunter130 25DoF, Hunter130 29DoF, and Hunter130S model assets
   under BSD-3-Clause.
 - Standardized Hunter130 URDF and MJCF formatting and renamed the Hunter130S

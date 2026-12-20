@@ -48,13 +48,11 @@ def test_hunter_model_and_actuator_joint_order(
   assert [model.joint(i).name for i in model.actuator_trnid[:, 0]] == list(
     robot.joint_names
   )
-  foot_geoms = (
-    [f"{side}_foot{i}_collision" for side in ("left", "right") for i in range(1, 8)]
-    if robot_name == "Hunter130s"
-    else [f"{side}_foot_collision" for side in ("left", "right")]
-  )
-  for name in foot_geoms:
-    assert model.geom(name).condim[0] == 3
+  for side in ("left", "right"):
+    foot = model.geom(f"{side}_foot_collision")
+    assert foot.type[0] == mujoco.mjtGeom.mjGEOM_MESH, robot_name
+    assert foot.condim[0] == 3
+    assert foot.priority[0] == 1
 
 
 @pytest.mark.parametrize(
