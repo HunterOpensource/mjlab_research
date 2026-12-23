@@ -22,7 +22,7 @@ def load_robot_model(robot_name: str) -> mujoco.MjModel:
   robot_paths = {
     "unitree_g1": base_path / "unitree_g1/xmls/g1.xml",
     "unitree_go1": base_path / "unitree_go1/xmls/go1.xml",
-    "hunter130": base_path / "hunter130_29dof/xmls/hunter130_29dof.xml",
+    "hunter130": base_path / "hunter130/xmls/hunter130.xml",
     "hunter130s": base_path / "hunter130s/xmls/hunter130s.xml",
   }
 
@@ -65,7 +65,7 @@ def test_unitree_g1_conversion():
     print("  - Found textured meshes")
 
 
-def _check_mesh_conversion(robot_name: str) -> None:
+def _check_mesh_conversion(robot_name: str, *, mesh_only: bool = False) -> None:
   model = load_robot_model(robot_name)
 
   mesh_geom_count = 0
@@ -89,7 +89,10 @@ def _check_mesh_conversion(robot_name: str) -> None:
       primitive_geom_count += 1
 
   assert mesh_geom_count > 0
-  assert primitive_geom_count > 0
+  if mesh_only:
+    assert primitive_geom_count == 0
+  else:
+    assert primitive_geom_count > 0
 
 
 def test_unitree_go1_conversion():
@@ -97,9 +100,14 @@ def test_unitree_go1_conversion():
   _check_mesh_conversion("unitree_go1")
 
 
+def test_hunter130_conversion():
+  """Hunter130 also uses primitive collision shapes."""
+  _check_mesh_conversion("hunter130")
+
+
 def test_hunter130s_conversion():
   """Test conversion with the Hunter130S robot."""
-  _check_mesh_conversion("hunter130s")
+  _check_mesh_conversion("hunter130s", mesh_only=True)
 
 
 def test_texture_extraction():
@@ -548,6 +556,7 @@ if __name__ == "__main__":
   tests = [
     test_unitree_g1_conversion,
     test_unitree_go1_conversion,
+    test_hunter130_conversion,
     test_hunter130s_conversion,
     test_texture_extraction,
     test_material_colors,

@@ -10,8 +10,6 @@ Added
 
 - Added the 29-joint Hunter130S model to the robot asset zoo. Use
   ``get_hunter130s_robot_cfg()`` and ``HUNTER130S_ACTION_SCALE`` to configure it.
-- Added Hunter130 29DoF with the Hunter130 body and Hunter130S forearms.
-  Use ``get_hunter130_29dof_robot_cfg()`` and ``HUNTER130_29DOF_ACTION_SCALE``.
 - Added ``play --checkpoint-file latest`` to load the last checkpoint of the newest
   local run. Contribution by @Kaweees.
 - Added ``GridPatternCfg.offset`` to shift the ray grid in frame-local XY.
@@ -42,14 +40,17 @@ Added
 Changed
 ^^^^^^^
 
+- The factory model with 25 joints is now named Hunter130. Configure it with
+  ``get_hunter130_robot_cfg()`` and ``HUNTER130_ACTION_SCALE``. The variant with
+  29 joints has been removed. Hunter130S remains available.
 - Replaced the seven collision capsules on each Hunter130S foot with a single
   mesh in both MJCF and URDF. The MJCF geoms are now named
   ``left_foot_collision`` and ``right_foot_collision``.
-- Set the Hunter130 25DoF and 29DoF foot geoms to ``condim="3"`` and
+- Set the Hunter130 foot geoms to ``condim="3"`` and
   ``priority="1"`` so loading the XML directly matches the robot configuration.
 - Aligned Hunter URDF collision shapes and joint order with the AMP models.
   Hunter130S now uses the MJCF link names and effort limits in its URDF.
-- Distributed the Hunter130 25DoF, Hunter130 29DoF, and Hunter130S model assets
+- Distributed the Hunter130 and Hunter130S model assets
   under BSD-3-Clause.
 - Standardized Hunter130 URDF and MJCF formatting and renamed the Hunter130S
   mesh filename suffix to ``_link.STL``.
@@ -113,9 +114,8 @@ Changed
 Fixed
 ^^^^^
 
-- Hunter130 25DoF uses the factory model and STL meshes from EncosTech.
-  Hunter130 29DoF mounts the Hunter130S forearms at the Hunter130 elbow joints.
-  The model directories are ``hunter130_25dof``, ``hunter130_29dof``, and ``hunter130s``.
+- Hunter130 uses the factory model and STL meshes from EncosTech.
+  The model directories are ``hunter130`` and ``hunter130s``.
 - Older packed motion directories load without ``fps.npy``. Their frame rate is
   reported as ``None`` when that metadata is absent.
 - Loading multiple motion clips concatenates and transfers one array at a time to
