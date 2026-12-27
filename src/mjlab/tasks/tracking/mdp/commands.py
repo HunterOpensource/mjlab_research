@@ -390,9 +390,11 @@ class MotionCommand(CommandTerm):
       fail_bins = current_bin_index[env_ids][episode_failed]
       self._current_bin_failed[:] = torch.bincount(fail_bins, minlength=self.bin_count)
 
-    # Sample.
-    sampling_probabilities = (
-      self.bin_failed_count + self.cfg.adaptive_uniform_ratio / float(self.bin_count)
+    failed = self.bin_failed_count
+    if self.cfg.adaptive_clip > 0:
+      failed = torch.clamp(failed, max=self.cfg.adaptive_clip * failed.mean())
+    sampling_probabilities = failed + self.cfg.adaptive_uniform_ratio / float(
+      self.bin_count
     )
     sampling_probabilities = torch.nn.functional.pad(
       sampling_probabilities.unsqueeze(0).unsqueeze(0),
@@ -423,7 +425,7 @@ class MotionCommand(CommandTerm):
     """Draw reset frames from a normalized per-bin distribution."""
     sampled_bins = torch.multinomial(
       sampling_probabilities, len(env_ids), replacement=True
-    )
+    ).clamp_(max=self.bin_count - 1)
     # Bins map to frames with int64 multiply-first math, which is exact for any
     # bin count. Frames stay before ``total``, the last frame.
     total = self.motion.time_step_total - 1
@@ -491,10 +493,10 @@ class MotionCommand(CommandTerm):
     frames = torch.where(on_last, frames - 1, frames)
     self.set_time_steps(env_ids, frames)
 
-    root_pos = self.body_pos_w[env_ids, 0].clone()
-    root_ori = self.body_quat_w[env_ids, 0].clone()
-    root_lin_vel = self.body_lin_vel_w[env_ids, 0].clone()
-    root_ang_vel = self.body_ang_vel_w[env_ids, 0].clone()
+    root_pos = self.motion.root_pos_w[frames] + self._env.scene.env_origins[env_ids]
+    root_ori = self.motion.root_quat_w[frames]
+    root_lin_vel = self.motion.root_lin_vel_w[frames]
+    root_ang_vel = self.motion.root_ang_vel_w[frames]
 
     range_list = [
       self.cfg.pose_range.get(key, (0.0, 0.0))
@@ -635,9 +637,11 @@ class MotionCommand(CommandTerm):
       joint_q_adr = indexing.joint_q_adr.cpu().numpy()
 
       for batch in env_indices:
+        frame = self.time_steps[batch]
+        root_pos = self.motion.root_pos_w[frame] + self._env.scene.env_origins[batch]
         qpos = np.zeros(self._env.sim.mj_model.nq)
-        qpos[free_joint_q_adr[0:3]] = self.body_pos_w[batch, 0].cpu().numpy()
-        qpos[free_joint_q_adr[3:7]] = self.body_quat_w[batch, 0].cpu().numpy()
+        qpos[free_joint_q_adr[0:3]] = root_pos.cpu().numpy()
+        qpos[free_joint_q_adr[3:7]] = self.motion.root_quat_w[frame].cpu().numpy()
         qpos[joint_q_adr] = self.joint_pos[batch].cpu().numpy()
 
         visualizer.add_ghost_entity(
@@ -759,13 +763,14 @@ class MotionCommand(CommandTerm):
     Like ``_resample_command`` but deterministic: no random
     perturbations to pose, velocity, or joint positions.
     """
-    self.set_time_steps(env_ids, torch.full_like(env_ids, frame))
+    frames = torch.full_like(env_ids, frame)
+    self.set_time_steps(env_ids, frames)
     self._write_reference_state_to_sim(
       env_ids,
-      self.body_pos_w[env_ids, 0],
-      self.body_quat_w[env_ids, 0],
-      self.body_lin_vel_w[env_ids, 0],
-      self.body_ang_vel_w[env_ids, 0],
+      self.motion.root_pos_w[frames] + self._env.scene.env_origins[env_ids],
+      self.motion.root_quat_w[frames],
+      self.motion.root_lin_vel_w[frames],
+      self.motion.root_ang_vel_w[frames],
       self.joint_pos[env_ids],
       self.joint_vel[env_ids],
     )
@@ -773,7 +778,7 @@ class MotionCommand(CommandTerm):
 
 @dataclass(kw_only=True)
 class MotionCommandCfg(CommandTermCfg):
-  motion_file: str | list[str]
+  motion_file: str | list[str] = ""
   anchor_body_name: str
   body_names: tuple[str, ...]
   entity_name: str
@@ -784,6 +789,7 @@ class MotionCommandCfg(CommandTermCfg):
   adaptive_lambda: float = 0.8
   adaptive_uniform_ratio: float = 0.1
   adaptive_alpha: float = 0.001
+  adaptive_clip: float = 100.0
   sampling_mode: Literal["adaptive", "uniform", "start", "external"] = "adaptive"
 
   @dataclass

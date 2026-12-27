@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from mjlab.asset_zoo.robots.unitree_g1.g1_constants import G1_XML
+from mjlab.entity import Entity
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.scripts import pack_motions
 from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
@@ -35,12 +36,29 @@ def fk() -> ForwardKinematics:
 
 @pytest.fixture
 def create_motion_file(tmp_path, fk):
-  """Factory for motion NPZ files of random root and joint states."""
+  """Create random loader inputs or a standing motion for physics tests."""
 
-  def _create(name: str, num_frames: int, fps: float = 50.0) -> str:
-    root_pos, root_lin_vel, root_ang_vel = torch.randn(3, num_frames, 3)
-    root_quat = torch.nn.functional.normalize(torch.randn(num_frames, 4), dim=-1)
-    joint_pos, joint_vel = torch.randn(2, num_frames, len(fk.joint_names))
+  def _create(
+    name: str, num_frames: int, fps: float = 50.0, *, standing: np.ndarray | None = None
+  ) -> str:
+    if standing is None:
+      root_pos, root_lin_vel, root_ang_vel = torch.randn(3, num_frames, 3)
+      root_quat = torch.nn.functional.normalize(torch.randn(num_frames, 4), dim=-1)
+      joint_pos, joint_vel = torch.randn(2, num_frames, len(fk.joint_names))
+    else:
+      # Physics resets to any frame. Random root poses can bury the G1 in the
+      # floor, so use a small lateral sway and an elbow bend near standing.
+      qpos = torch.tensor(standing, dtype=torch.float32).repeat(num_frames, 1)
+      root_pos, root_quat, joint_pos = qpos.split([3, 4, len(fk.joint_names)], dim=1)
+      root_lin_vel = torch.zeros_like(root_pos)
+      root_ang_vel = torch.zeros_like(root_pos)
+      joint_vel = torch.zeros_like(joint_pos)
+      progress = torch.arange(num_frames) / num_frames
+      root_pos[:, 1] += 0.02 * progress.square()
+      root_lin_vel[:, 1] = 0.04 * progress * fps / num_frames
+      elbow = fk.joint_names.index("left_elbow_joint")
+      joint_pos[:, elbow] += progress
+      joint_vel[:, elbow] = fps / num_frames
     path = tmp_path / f"{name}.npz"
     np.savez(
       path,
@@ -166,11 +184,15 @@ def test_command_bodies_follow_time_steps(create_motion_file, monkeypatch):
   end."""
   cfg = unitree_g1_flat_tracking_env_cfg()
   cfg.scene.num_envs = 4
+  cfg.seed = 42
+  # Allow the CPU solver to finish line searches during contact transitions.
+  cfg.sim.mujoco.ls_iterations = 50
+  standing = Entity(cfg.scene.entities["robot"]).compile().key("init_state").qpos
   motion_cfg = cfg.commands["motion"]
   assert isinstance(motion_cfg, MotionCommandCfg)
   motion_cfg.motion_file = [
-    create_motion_file("a", num_frames=20),
-    create_motion_file("b", num_frames=30),
+    create_motion_file("a", num_frames=20, standing=standing),
+    create_motion_file("b", num_frames=30, standing=standing),
   ]
   env = ManagerBasedRlEnv(cfg=cfg, device="cpu")
   env.reset()
