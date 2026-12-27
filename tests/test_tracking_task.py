@@ -8,6 +8,7 @@ import torch
 from mjlab.asset_zoo.robots import G1_ACTION_SCALE
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
+from mjlab.tasks.tracking import mdp
 from mjlab.tasks.tracking.mdp import MotionCommand, MotionCommandCfg
 from mjlab.utils.lab_api.math import quat_apply, quat_from_euler_xyz, quat_mul
 
@@ -47,6 +48,38 @@ def test_to_robot_heading_rotates_by_the_yaw_offset_only() -> None:
   heading = quat_from_euler_xyz(0 * yaw, 0 * yaw, yaw)[:, None].expand(-1, 3, -1)
   expected = quat_apply(heading, vec)
   torch.testing.assert_close(MotionCommand.to_robot_heading(cmd, vec), expected)
+
+
+def test_world_frame_velocity_rewards_keep_the_original_comparison() -> None:
+  reference = torch.tensor([[[1.0, 0.0, 0.0], [0.0, 0.0, 5.0]]])
+  robot = torch.tensor([[[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]]])
+  cmd = Mock(
+    cfg=Mock(body_names=("torso", "foot")),
+    body_lin_vel_w=reference,
+    body_ang_vel_w=reference,
+    robot_body_lin_vel_w=robot,
+    robot_body_ang_vel_w=robot,
+    to_robot_heading=lambda vec: torch.stack(
+      [-vec[..., 1], vec[..., 0], vec[..., 2]], dim=-1
+    ),
+  )
+  env = Mock(command_manager=Mock(get_term=Mock(return_value=cmd)))
+  for global_reward, relative_reward in (
+    (
+      mdp.motion_global_body_linear_velocity_error_exp,
+      mdp.motion_relative_body_linear_velocity_error_exp,
+    ),
+    (
+      mdp.motion_global_body_angular_velocity_error_exp,
+      mdp.motion_relative_body_angular_velocity_error_exp,
+    ),
+  ):
+    torch.testing.assert_close(
+      global_reward(env, "motion", 1.0, ("torso",)), torch.exp(torch.tensor([-2.0]))
+    )
+    torch.testing.assert_close(
+      relative_reward(env, "motion", 1.0, ("torso",)), torch.ones(1)
+    )
 
 
 def test_tracking_tasks_have_self_collision_sensor(
