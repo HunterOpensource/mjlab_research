@@ -38,6 +38,18 @@ Added
 Changed
 ^^^^^^^
 
+- Hunter130 (25 joints) is now the only Hunter model in the asset zoo,
+  scene exporter and terrain visualizer. Use ``get_hunter130_robot_cfg()``
+  and ``HUNTER130_ACTION_SCALE`` to configure it.
+- Set the Hunter130 foot geoms to ``condim="3"`` and
+  ``priority="1"`` so loading the XML directly matches the robot configuration.
+- Aligned Hunter130 URDF collision shapes and joint order with the AMP model.
+- Distributed the Hunter130 model assets under BSD-3-Clause.
+- Standardized Hunter130 URDF and MJCF formatting.
+- Aligned the default joint positions of Hunter130 with the
+  Unitree G1 knees-bent stance.
+- Adaptive tracking resets cap each bin's failure count at 100 times the mean
+  by default. Set ``adaptive_clip`` to zero to disable the cap.
 - **Breaking:** tracking motion files store the root link's world pose and twist,
   the joint states, ``joint_names`` and ``fps``, and ``MotionCommand`` computes the
   tracked bodies from them with forward kinematics. Existing NPZ files do not load;
@@ -69,8 +81,9 @@ Changed
   config ``*_names_expr`` fields now match whole names, so ``"joint1"`` no longer
   matches ``joint10``. Keys in ``joint_pos``, ``joint_vel`` or ``posture_target`` that
   match no joint now raise. Contribution by @saikishor.
-- Tracking body velocity rewards rotate the reference by the anchor yaw offset and
-  are renamed from ``motion_global_body_*`` to ``motion_relative_body_*``.
+- Default tracking body velocity rewards use ``motion_relative_body_*`` to rotate
+  the reference by the anchor yaw offset. The ``motion_global_body_*`` rewards
+  remain available for custom world-frame tracking.
 - Heightfield terrains now lay hfield rows along y and columns along x, as MuJoCo
   expects. Non-square sub-terrains are no longer stretched with flat patches off the
   terrain; square ones are mirrored across x=y for a given seed.
@@ -93,6 +106,15 @@ Changed
 Fixed
 ^^^^^
 
+- Hunter130 uses the factory model and STL meshes from EncosTech.
+- Older packed motion directories load without ``fps.npy``. Their frame rate is
+  reported as ``None`` when that metadata is absent.
+- Loading multiple motion clips concatenates and transfers one array at a time to
+  reduce peak host memory use.
+- The CSV motion loader accepts the original calling convention with the default
+  G1 joint order, as well as an explicit list of joint names.
+- Tracking resets and ghost poses use the reference root state even when the
+  first tracked body is not the root.
 - YAM RGB and depth cube-lifting tasks now use separate experiment directories,
   ``yam_lift_cube_rgb`` and ``yam_lift_cube_depth``.
 - ``EntityData.gravity_vec_w`` now initializes from normalized model gravity, so
