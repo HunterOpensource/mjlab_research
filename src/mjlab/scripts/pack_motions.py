@@ -1,6 +1,8 @@
 """Pack per-clip motion ``.npz`` files into one directory of ``.npy`` arrays."""
 
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +12,7 @@ import mjlab
 from mjlab.tasks.tracking.mdp import MOTION_FIELDS, load_clip, resolve_motion_file
 
 
-def main(input: str, output: str) -> None:
+def main(input: str, output: str, workers: int = min(64, os.cpu_count() or 8)) -> None:
   """Concatenate motion clips into a packed directory that ``MotionLoader`` loads.
 
   The directory holds one ``<field>.npy`` per field plus ``motion_ends.npy``,
@@ -19,9 +21,11 @@ def main(input: str, output: str) -> None:
   Args:
     input: Glob of per-clip ``.npz`` files that share ``joint_names`` and ``fps``.
     output: Directory to write.
+    workers: Number of threads reading the input clips.
   """
   files = resolve_motion_file(input)
-  clips = [load_clip(path) for path in files]
+  with ThreadPoolExecutor(max_workers=workers) as pool:
+    clips = list(pool.map(load_clip, files))
   joint_names = clips[0]["joint_names"].tolist()
   if any(clip["joint_names"].tolist() != joint_names for clip in clips):
     raise ValueError("the clips have different joint_names")
