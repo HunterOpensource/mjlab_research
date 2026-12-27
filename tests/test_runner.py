@@ -481,6 +481,7 @@ class _MockMotion:
   """Minimal mock of a motion object with tensor attributes."""
 
   def __init__(self, num_steps, num_joints=12, num_bodies=5):
+    self.time_step_total = num_steps
     self.joint_pos = torch.randn(num_steps, num_joints)
     self.joint_vel = torch.randn(num_steps, num_joints)
     self.body_pos_w = torch.randn(num_steps, num_bodies, 3)
