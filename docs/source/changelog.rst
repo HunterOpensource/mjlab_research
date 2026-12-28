@@ -106,6 +106,7 @@ Changed
 Fixed
 ^^^^^
 
+- ``list-envs`` now exits successfully when it lists one or more tasks.
 - Hunter130 uses the factory model and STL meshes from EncosTech.
 - Older packed motion directories load without ``fps.npy``. Their frame rate is
   reported as ``None`` when that metadata is absent.

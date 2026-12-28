@@ -40,8 +40,9 @@ def list_environments(keyword: str | None = None):
   return idx
 
 
-def main():
-  return tyro.cli(list_environments, config=mjlab.TYRO_FLAGS)
+def main() -> None:
+  # The console script passes the return value to sys.exit().
+  tyro.cli(list_environments, config=mjlab.TYRO_FLAGS)
 
 
 if __name__ == "__main__":
