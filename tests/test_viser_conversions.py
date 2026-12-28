@@ -64,11 +64,8 @@ def test_unitree_g1_conversion():
     print("  - Found textured meshes")
 
 
-def _check_mesh_conversion(robot_name: str) -> None:
-  model = load_robot_model(robot_name)
-
+def _check_mesh_conversion(model: mujoco.MjModel) -> None:
   mesh_geom_count = 0
-  primitive_geom_count = 0
 
   for geom_idx in range(model.ngeom):
     geom_type = model.geom_type[geom_idx]
@@ -83,22 +80,26 @@ def _check_mesh_conversion(robot_name: str) -> None:
       assert mesh is not None, f"Failed to convert geom {geom_idx}"
       assert len(mesh.vertices) > 0, f"Mesh {geom_idx} has no vertices"
       assert len(mesh.faces) > 0, f"Mesh {geom_idx} has no faces"
-    else:
-      # Count primitive geometries (box, sphere, capsule, etc.).
-      primitive_geom_count += 1
-
   assert mesh_geom_count > 0
-  assert primitive_geom_count > 0
 
 
 def test_unitree_go1_conversion():
   """Test conversion with the Unitree Go1 robot."""
-  _check_mesh_conversion("unitree_go1")
+  model = load_robot_model("unitree_go1")
+  _check_mesh_conversion(model)
+  assert (model.geom_type != mujoco.mjtGeom.mjGEOM_MESH).any()
 
 
 def test_hunter130_conversion():
-  """Hunter130 also uses primitive collision shapes."""
-  _check_mesh_conversion("hunter130")
+  """Each Hunter130 link uses the same mesh for rendering and collision."""
+  model = load_robot_model("hunter130")
+  _check_mesh_conversion(model)
+  assert model.nmesh == model.nbody - 1 == 26
+  assert (model.geom_type == mujoco.mjtGeom.mjGEOM_MESH).all()
+  for body_id in range(1, model.nbody):
+    geoms = model.geom_bodyid == body_id
+    assert sorted(model.geom_group[geoms]) == [2, 3]
+    assert len(set(model.geom_dataid[geoms])) == 1
 
 
 def test_texture_extraction():

@@ -43,7 +43,8 @@ Changed
   and ``HUNTER130_ACTION_SCALE`` to configure it.
 - Set the Hunter130 foot geoms to ``condim="3"`` and
   ``priority="1"`` so loading the XML directly matches the robot configuration.
-- Aligned Hunter130 URDF collision shapes and joint order with the AMP model.
+- Hunter130 now uses the same STL for rendering and collision on each of its
+  26 links in the URDF and MJCF. The 25 joints keep their original order.
 - Distributed the Hunter130 model assets under BSD-3-Clause.
 - Standardized Hunter130 URDF and MJCF formatting.
 - Aligned the default joint positions of Hunter130 with the
@@ -107,7 +108,6 @@ Fixed
 ^^^^^
 
 - ``list-envs`` now exits successfully when it lists one or more tasks.
-- Hunter130 uses the factory model and STL meshes from EncosTech.
 - Older packed motion directories load without ``fps.npy``. Their frame rate is
   reported as ``None`` when that metadata is absent.
 - Loading multiple motion clips concatenates and transfers one array at a time to
